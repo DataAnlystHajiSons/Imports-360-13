@@ -378,6 +378,7 @@
               <label style="font-weight: 600; margin-bottom: 8px;">Type <span style="color: #DC2626;">*</span></label>
               <select id="cargo-type" style="padding: 10px; border: 1px solid #e2e8f0; border-radius: 6px;">
                 <option value="Cartons">Cartons</option>
+                <option value="Pallets">Pallets</option>
                 <option value="Containers">Containers</option>
               </select>
             </div>
@@ -419,6 +420,11 @@
           <!-- Dynamic Fields container based on Type -->
           <div id="dynamic-cargo-fields" style="margin-top: 20px; padding-top: 20px; border-top: 1px solid #e2e8f0;">
              <!-- Injected by JS -->
+          </div>
+
+          <div class="form-group" style="display: flex; flex-direction: column; margin-top: 20px;">
+            <label for="cargo-note" style="font-weight: 600; margin-bottom: 8px;">Note <span style="color: #64748b; font-weight: normal;">(Optional)</span></label>
+            <textarea id="cargo-note" rows="3" placeholder="Additional information for logistics companies" style="padding: 10px; border: 1px solid #e2e8f0; border-radius: 6px; resize: vertical;"></textarea>
           </div>
 
           <div class="button-container">
@@ -607,6 +613,7 @@
   }
 
   async function selectShipment(shipmentId) {
+    if (selectedShipmentId !== shipmentId) document.getElementById('cargo-note').value = '';
     selectedShipmentId = shipmentId;
     document.querySelectorAll('.shipment-card').forEach(card => {
       card.classList.toggle('selected', card.dataset.id === shipmentId);
@@ -620,6 +627,8 @@
             .eq('shipment_id', shipmentId)
             .order('sent_at', { ascending: false });
             
+        if (selectedShipmentId !== shipmentId) return;
+
         sentCompanyIds.clear();
         selectedCompanyIds.clear(); // Clear selections when switching shipments
         
@@ -661,13 +670,23 @@
                 }
                 
                 document.getElementById('cargo-pickup-address').value = recentQuery.pick_up_address || '';
+                document.getElementById('cargo-note').value = recentQuery.remarks || '';
                 
                 // Trigger dynamic fields BEFORE filling them
                 updateDynamicFields();
                 
                 setTimeout(() => {
-                    if (recentQuery.type === 'Cartons') {
-                        if (document.getElementById('cargo-no-of-cartoons')) document.getElementById('cargo-no-of-cartoons').value = recentQuery.no_of_cartoons || '';
+                    if (selectedShipmentId !== shipmentId) return;
+                    if (isPackageCargo(recentQuery.type || 'Cartons')) {
+                        const countInput = document.getElementById('cargo-no-of-cartoons');
+                        if (countInput) countInput.value = recentQuery.no_of_cartoons || '';
+                        const tbody = document.getElementById('dimensions-table-body');
+                        if (tbody && Array.isArray(recentQuery.dimensions) && recentQuery.dimensions.length) {
+                            tbody.replaceChildren();
+                            recentQuery.dimensions.forEach(d => addDimensionRow(
+                                Number(d.length) || '', Number(d.width) || '', Number(d.height) || '', Number(d.cartons) || ''
+                            ));
+                        }
                     } else if (recentQuery.type === 'Containers') {
                         if (document.getElementById('cargo-no-of-containers')) document.getElementById('cargo-no-of-containers').value = recentQuery.no_of_containers || '';
                         if (document.getElementById('cargo-container-size')) document.getElementById('cargo-container-size').value = recentQuery.container_size || '';
@@ -676,6 +695,9 @@
                     if (document.getElementById('cargo-net-weight')) document.getElementById('cargo-net-weight').value = recentQuery.net_weight || '';
                     if (document.getElementById('cargo-gross-weight')) document.getElementById('cargo-gross-weight').value = recentQuery.gross_weight || '';
                     
+                    if (Array.isArray(recentQuery.dimensions) && recentQuery.dimensions.length && isPackageCargo(recentQuery.type || 'Cartons')) {
+                        recalculateDimensions();
+                    }
                     const dimInput = document.getElementById('cargo-dimension');
                     if (dimInput) {
                         dimInput.value = recentQuery.dimension || '';
@@ -818,6 +840,14 @@
     updateSummary();
   }
 
+  function isPackageCargo(type) {
+    return type === 'Cartons' || type === 'Pallets';
+  }
+
+  function packageUnit(type) {
+    return type === 'Pallets' ? 'Pallets' : 'Cartons';
+  }
+
   function updateSummary() {
     const shipmentSummaryDiv = document.getElementById('summary-shipment');
     if (selectedShipmentId) {
@@ -859,11 +889,20 @@
       if (dims && dims.length > 0) {
         cargoHtml += `<div style="margin-top: 6px;"><strong>Package Breakdown (${dims.length} line${dims.length > 1 ? 's' : ''}):</strong><ul style="padding-left: 20px; margin: 4px 0 0 0; font-size: 13px; color: #475569;">`;
         dims.forEach((d, idx) => {
-          cargoHtml += `<li>Line ${idx + 1}: ${d.cartons} Cartons @ ${d.length}×${d.width}×${d.height} cm (${d.cbm} CBM)</li>`;
+          cargoHtml += `<li>Line ${idx + 1}: ${d.cartons} ${packageUnit(type)} @ ${d.length}×${d.width}×${d.height} cm (${d.cbm} CBM)</li>`;
         });
         cargoHtml += `</ul></div>`;
       }
       cargoSummaryDiv.innerHTML = cargoHtml;
+      const note = document.getElementById('cargo-note').value.trim();
+      if (note) {
+        const row = document.createElement('p');
+        row.style.whiteSpace = 'pre-wrap';
+        const label = document.createElement('strong');
+        label.textContent = 'Note: ';
+        row.append(label, note);
+        cargoSummaryDiv.appendChild(row);
+      }
     }
 
     document.getElementById('send-queries-btn').disabled = !selectedShipmentId || selectedCompanyIds.size === 0;
@@ -874,11 +913,11 @@
     const dynamicContainer = document.getElementById('dynamic-cargo-fields');
     let html = '';
 
-    if (type === 'Cartons') {
+    if (isPackageCargo(type)) {
       html = `
         <div class="form-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px;">
           <div class="form-group" style="display: flex; flex-direction: column;">
-            <label style="font-weight: 600; margin-bottom: 8px;">Total Number of Cartons <span style="color: #DC2626;">*</span></label>
+            <label style="font-weight: 600; margin-bottom: 8px;">Total Number of Cartons/Pallets <span style="color: #DC2626;">*</span></label>
             <input type="number" id="cargo-no-of-cartoons" style="padding: 10px; border: 1px solid #e2e8f0; border-radius: 6px; background-color: #f8fafc;" readonly placeholder="Auto-calculated from lines" required>
           </div>
           <div class="form-group" style="display: flex; flex-direction: column;">
@@ -908,7 +947,7 @@
                 Package Dimensions Breakdown
               </h4>
               <p style="font-size: 12px; color: #64748b; margin: 3px 0 0 0;">
-                Add one or multiple package dimensions. Total cartons, CBM, and chargeable weight update automatically.
+                Add one or multiple package dimensions. Total packages, CBM, and chargeable weight update automatically.
               </p>
             </div>
             <button type="button" id="btn-add-dimension" class="button-secondary" style="padding: 6px 14px; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px;">
@@ -924,7 +963,7 @@
                   <th style="padding: 8px 10px;">Length (cm) <span style="color: #dc2626;">*</span></th>
                   <th style="padding: 8px 10px;">Width (cm) <span style="color: #dc2626;">*</span></th>
                   <th style="padding: 8px 10px;">Height (cm) <span style="color: #dc2626;">*</span></th>
-                  <th style="padding: 8px 10px;">Cartons <span style="color: #dc2626;">*</span></th>
+                  <th style="padding: 8px 10px;">${packageUnit(type)} <span style="color: #dc2626;">*</span></th>
                   <th style="padding: 8px 10px;">Line CBM</th>
                   <th style="padding: 8px 10px; display: ${currentModeOfTransport === 'sea' ? 'none' : 'table-cell'};">Vol. Wt (kg)</th>
                   <th style="padding: 8px 10px; text-align: center; width: 50px;">Action</th>
@@ -936,7 +975,7 @@
               <tfoot>
                 <tr style="background: #f1f5f9; font-weight: 700; border-top: 2px solid #cbd5e1;">
                   <td colspan="4" style="padding: 10px; text-align: right; color: #334155;">Totals:</td>
-                  <td id="dim-total-cartons" style="padding: 10px; color: #0f172a;">0 Cartons</td>
+                  <td id="dim-total-cartons" style="padding: 10px; color: #0f172a;">0 ${packageUnit(type)}</td>
                   <td id="dim-total-cbm" style="padding: 10px; font-family: monospace; color: #0f172a;">0.0000 CBM</td>
                   <td id="dim-total-vol-wt" style="padding: 10px; font-family: monospace; color: #0f172a; display: ${currentModeOfTransport === 'sea' ? 'none' : 'table-cell'};">0.00 kg</td>
                   <td></td>
@@ -985,7 +1024,7 @@
     dynamicContainer.innerHTML = html;
 
     // Attach listeners for Cartons dimensions repeater
-    if (type === 'Cartons') {
+    if (isPackageCargo(type)) {
       const addBtn = document.getElementById('btn-add-dimension');
       if (addBtn) {
         addBtn.addEventListener('click', () => addDimensionRow());
@@ -1084,7 +1123,7 @@
     });
 
     const totalCartonsEl = document.getElementById('dim-total-cartons');
-    if (totalCartonsEl) totalCartonsEl.textContent = totalCartons + ' Cartons';
+    if (totalCartonsEl) totalCartonsEl.textContent = totalCartons + ' ' + packageUnit(document.getElementById('cargo-type').value);
 
     const totalCbmEl = document.getElementById('dim-total-cbm');
     if (totalCbmEl) totalCbmEl.textContent = totalCbm.toFixed(4) + ' CBM';
@@ -1153,7 +1192,7 @@
         return false;
     }
 
-    if (type === 'Cartons') {
+    if (isPackageCargo(type)) {
         const noOfCartoons = document.getElementById('cargo-no-of-cartoons').value;
         const netWeight = document.getElementById('cargo-net-weight').value;
         const grossWeight = document.getElementById('cargo-gross-weight').value;
@@ -1161,7 +1200,7 @@
         const dims = getDimensionsData();
 
         if (!noOfCartoons || !netWeight || !grossWeight || !cbm || dims.length === 0) {
-            showMessage('Net Weight, Gross Weight, and at least one valid Dimension line with Length, Width, Height, and Cartons are required.', true);
+            showMessage(`Net Weight, Gross Weight, and at least one valid Dimension line with Length, Width, Height, and ${packageUnit(type)} are required.`, true);
             return false;
         }
     } else if (type === 'Containers') {
@@ -1219,6 +1258,7 @@
           origin: origin,
           readiness_date: readinessDate,
           pick_up_address: pickupAddress,
+          remarks: document.getElementById('cargo-note').value.trim() || null,
           no_of_cartoons: noOfCartoons ? parseInt(noOfCartoons) : (dimensionsArray.reduce((acc, d) => acc + d.cartons, 0) || null),
           net_weight: netWeight ? parseFloat(netWeight) : null,
           gross_weight: grossWeight ? parseFloat(grossWeight) : null,
